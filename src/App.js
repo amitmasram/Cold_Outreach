@@ -1,5 +1,8 @@
 import { useState, useCallback, useRef } from "react";
 
+// ─── Google OAuth Client ID (hardcoded — no setup needed for users) ────────────
+const GOOGLE_CLIENT_ID = "608436673761-l79e6chbc4mcmdpd5ft0tgec2do6r0lv.apps.googleusercontent.com";
+
 // ─── Constants ────────────────────────────────────────────────
 const GOALS = [
   { id: "job", label: "Job Opportunity" },
@@ -439,10 +442,12 @@ async function callGroq(prompt, systemPrompt = "") {
 }
 
 // ─── Gmail Helpers ────────────────────────────────────────────
-function buildOAuthUrl(clientId) {
-  const redirectUri = window.location.origin;
+function buildOAuthUrl() {
+  const redirectUri = window.location.hostname === "localhost"
+    ? window.location.origin + "/"
+    : window.location.origin + "/";
   return "https://accounts.google.com/o/oauth2/v2/auth?" + new URLSearchParams({
-    client_id: clientId, redirect_uri: redirectUri,
+    client_id: GOOGLE_CLIENT_ID, redirect_uri: redirectUri,
     response_type: "token", scope: GMAIL_SCOPE, prompt: "consent",
   });
 }
@@ -651,16 +656,13 @@ function SendModal({ msg, subj, gmailUser, token, onClose }) {
 
 // ─── Gmail Setup Page ─────────────────────────────────────────
 function GmailPage({ gmailUser, onConnect, onDisconnect }) {
-  const [clientId, setClientId] = useState(() => { try { return localStorage.getItem("g_cid") || ""; } catch { return ""; } });
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState("");
   const popRef = useRef(null);
 
   const connect = () => {
-    if (!clientId.trim()) { setError("Please enter your Google Client ID."); return; }
     setError(""); setConnecting(true);
-    try { localStorage.setItem("g_cid", clientId.trim()); } catch {}
-    const url = buildOAuthUrl(clientId.trim());
+    const url = buildOAuthUrl();
     popRef.current = window.open(url, "gmailOAuth", "width=500,height=640,scrollbars=yes");
     const poll = setInterval(() => {
       try {
@@ -671,7 +673,7 @@ function GmailPage({ gmailUser, onConnect, onDisconnect }) {
           if (token) {
             clearInterval(poll); popRef.current.close();
             getGmailUser(token).then(info => { onConnect({ token, user: info }); setConnecting(false); })
-              .catch(() => { setError("Could not fetch Gmail info."); setConnecting(false); });
+              .catch(() => { setError("Could not fetch Gmail info. Please try again."); setConnecting(false); });
           }
         }
       } catch {}
@@ -679,60 +681,70 @@ function GmailPage({ gmailUser, onConnect, onDisconnect }) {
     setTimeout(() => { clearInterval(poll); setConnecting(false); }, 120000);
   };
 
-  const redirectUri = typeof window !== "undefined" ? window.location.origin : "";
-
   return (
     <div className="page gmail-page">
       <div className="gmail-page-hero">
         <div className="gmail-logo-big">✉</div>
         <div className="page-title" style={{ marginBottom: 8 }}>Connect Gmail</div>
-        <div className="page-sub" style={{ maxWidth: 400, margin: "0 auto" }}>Send cold emails directly from the app using your Gmail via Google's official OAuth 2.0 API.</div>
+        <div className="page-sub" style={{ maxWidth: 400, margin: "0 auto" }}>
+          Send cold emails directly from the app using your Gmail account. Secure OAuth 2.0 — no passwords stored.
+        </div>
       </div>
 
       {gmailUser ? (
         <div className="card connected-card">
-          <div style={{ fontSize: "2.2rem", marginBottom: 10 }}>✓</div>
-          <div style={{ fontFamily: "var(--font-head)", fontWeight: 700, fontSize: "1.05rem", color: "var(--success)", marginBottom: 8 }}>Gmail Connected!</div>
-          <div style={{ color: "var(--text-muted)", fontSize: "0.875rem", marginBottom: "1.25rem" }}>{gmailUser.email}</div>
-          <div style={{ color: "var(--text-mid)", fontSize: "0.82rem", marginBottom: "1.5rem", maxWidth: 340, margin: "0 auto 1.5rem" }}>
-            Go to Generator → select "Cold Email" → click <strong style={{ color: "#FF6B5B" }}>✉ Send via Gmail</strong> on any variation.
+          <div style={{ fontSize: "2.5rem", marginBottom: 12 }}>✓</div>
+          <div style={{ fontFamily: "var(--font-head)", fontWeight: 700, fontSize: "1.1rem", color: "var(--success)", marginBottom: 8 }}>Gmail Connected!</div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10, marginBottom: "1.5rem" }}>
+            <div className="s-avatar" style={{ width: 36, height: 36, fontSize: "0.9rem" }}>{gmailUser.email[0].toUpperCase()}</div>
+            <span style={{ color: "var(--text-mid)", fontSize: "0.9rem" }}>{gmailUser.email}</span>
           </div>
-          <button className="btn" style={{ background: "rgba(248,113,113,0.08)", color: "var(--danger)", border: "1px solid rgba(248,113,113,0.3)" }} onClick={onDisconnect}>Disconnect Gmail</button>
+          <div style={{ color: "var(--text-muted)", fontSize: "0.82rem", marginBottom: "1.75rem", lineHeight: 1.6 }}>
+            Go to <strong style={{ color: "var(--text)" }}>Generator</strong> → select <strong style={{ color: "var(--text)" }}>Cold Email</strong> → generate messages → click <strong style={{ color: "#FF6B5B" }}>✉ Send via Gmail</strong>
+          </div>
+          <button className="btn" style={{ background: "rgba(248,113,113,0.08)", color: "var(--danger)", border: "1px solid rgba(248,113,113,0.3)" }} onClick={onDisconnect}>
+            Disconnect Gmail
+          </button>
         </div>
       ) : (
-        <>
-          <div className="steps">
-            {[
-              { n: 1, t: "Go to Google Cloud Console", d: <>Visit <a href="https://console.cloud.google.com" target="_blank" rel="noreferrer">console.cloud.google.com</a> and create a new project (or use an existing one).</> },
-              { n: 2, t: "Enable Gmail API", d: <>APIs & Services → Library → search <strong>"Gmail API"</strong> → Enable.</> },
-              { n: 3, t: "Create OAuth 2.0 Credentials", d: <>APIs & Services → Credentials → Create Credentials → OAuth Client ID → <strong>Web Application</strong>. Add this URL as both Authorized JavaScript Origin and Redirect URI:<div className="code-box">{redirectUri}</div></> },
-              { n: 4, t: "Configure OAuth Consent Screen", d: <>OAuth consent screen → External → add scopes: <code style={{ color: "var(--accent)", fontSize: "0.76rem" }}>gmail.send</code> and <code style={{ color: "var(--accent)", fontSize: "0.76rem" }}>userinfo.email</code> → add yourself as a <strong>Test User</strong>.</> },
-              { n: 5, t: "Paste your Client ID below", d: "Copy the Client ID from your credentials (ends in .apps.googleusercontent.com)" },
-            ].map(s => (
-              <div key={s.n} className="step">
-                <div className="step-num">{s.n}</div>
-                <div>
-                  <div className="step-title">{s.t}</div>
-                  <div className="step-desc">{s.d}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="card">
-            <div className="card-title">Google Client ID</div>
-            <div style={{ display: "flex", gap: 10, marginBottom: 8 }}>
-              <input className="input" style={{ flex: 1 }} placeholder="xxxxxxxxxxxx.apps.googleusercontent.com"
-                value={clientId} onChange={e => { setClientId(e.target.value); setError(""); }} />
-              <button className="btn btn-gmail" onClick={connect} disabled={connecting || !clientId.trim()} style={{ whiteSpace: "nowrap" }}>
-                {connecting ? "Opening…" : "✉ Connect Gmail"}
-              </button>
-            </div>
-            {error && <div className="err-box">{error}</div>}
-            <div style={{ color: "var(--text-muted)", fontSize: "0.76rem", marginTop: 8 }}>
-              🔒 Your Client ID is stored locally in your browser only.
+        <div className="card" style={{ maxWidth: 420, margin: "0 auto", textAlign: "center", padding: "2.5rem 2rem" }}>
+          <div style={{ marginBottom: "1.5rem" }}>
+            <div style={{ fontSize: "0.82rem", color: "var(--text-muted)", lineHeight: 1.7 }}>
+              Click below to sign in with your Google account. We only request permission to <strong style={{ color: "var(--text)" }}>send emails</strong> on your behalf.
             </div>
           </div>
-        </>
+
+          {/* Google Sign-in Button */}
+          <button
+            onClick={connect}
+            disabled={connecting}
+            style={{
+              width: "100%", display: "flex", alignItems: "center", justifyContent: "center",
+              gap: 12, padding: "12px 20px", borderRadius: "var(--radius)",
+              background: "#fff", border: "1px solid #dadce0", cursor: connecting ? "not-allowed" : "pointer",
+              opacity: connecting ? 0.7 : 1, transition: "all 0.2s", boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
+              fontFamily: "'DM Sans', sans-serif", fontSize: "0.9rem", fontWeight: 500, color: "#3c4043",
+            }}
+            onMouseEnter={e => { if (!connecting) e.currentTarget.style.boxShadow = "0 2px 8px rgba(0,0,0,0.3)"; }}
+            onMouseLeave={e => { e.currentTarget.style.boxShadow = "0 1px 3px rgba(0,0,0,0.2)"; }}
+          >
+            {/* Google Logo SVG */}
+            <svg width="20" height="20" viewBox="0 0 48 48">
+              <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+              <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+              <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+              <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+              <path fill="none" d="M0 0h48v48H0z"/>
+            </svg>
+            {connecting ? "Connecting…" : "Sign in with Google"}
+          </button>
+
+          {error && <div style={{ marginTop: 12, color: "var(--danger)", fontSize: "0.8rem", padding: "9px 12px", background: "rgba(248,113,113,0.07)", border: "1px solid rgba(248,113,113,0.2)", borderRadius: "var(--radius)" }}>{error}</div>}
+
+          <div style={{ marginTop: "1.25rem", fontSize: "0.72rem", color: "var(--text-muted)", lineHeight: 1.6 }}>
+            🔒 Secured by Google OAuth 2.0 · No passwords stored · Only gmail.send permission requested
+          </div>
+        </div>
       )}
     </div>
   );
